@@ -57,7 +57,7 @@ RoomCircuit Recovery, повторная установка или обновл�
 
 ## Совместимость и безопасность
 
-Пакет использует только базовые команды Ultrahand: `try:`, `path_exists`, `!path_exists`, `delete`, `touch`, `notify`, `reboot` и режим подтверждения `;mode=hold`. Он не требует отдельного NRO или нового sysmodule.
+Требуется **Ultrahand Overlay v2.2.1 или новее** (для `path_exists`, `!path_exists` и подтверждения `;mode=hold`).\n\nПакет использует только базовые команды Ultrahand: `try:`, `path_exists`, `!path_exists`, `delete`, `touch`, `notify`, `reboot` и режим подтверждения `;mode=hold`. Он не требует отдельного NRO или нового sysmodule.
 
 Проверки перед изменением делают команды идемпотентными:
 - Nextendo удаляет флаг только если он существует.
