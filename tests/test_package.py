@@ -194,7 +194,7 @@ class PackageContractTests(unittest.TestCase):
     def test_correct_ultrahand_header_and_hold_syntax(self):
         for key in ("title", "version", "creator", "about"):
             self.assertRegex(self.package_text, rf"(?m)^;{key}=")
-        self.assertIn(";version=0.3.0", self.package_text)
+        self.assertIn(";version=0.3.1", self.package_text)
         self.assertNotIn(";mode=hold", self.package_text)
         for action in ACTIONS:
             self.assertIn(";hold=true", self.package_text.split(f"[{action}]", 1)[1].split("[", 1)[0])
