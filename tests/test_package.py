@@ -216,6 +216,14 @@ class PackageContractTests(unittest.TestCase):
                     op = shlex.split(raw)[0]
                     self.assertIn(op, allowed, (label, section, raw))
 
+    def test_diagnostics_uses_supported_table_sections_only(self):
+        for section in self.diag_text.split("\\n[")[1:]:
+            pass
+        self.assertNotIn(";mode=text", self.diag_text)
+        self.assertGreaterEqual(self.diag_text.count(";mode=table"), 3)
+        self.assertIn("[*Диагностика сети]", self.package_text)
+        self.assertIn(";mode=forwarder", self.package_text)
+
     def test_diagnostics_read_only_views_cover_prelude_settings(self):
         self.assertIn("ini_file /atmosphere/config/system_settings.ini", self.diag_text)
         self.assertIn("ini_file /exosphere.ini", self.diag_text)
