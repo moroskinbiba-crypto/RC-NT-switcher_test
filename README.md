@@ -1,121 +1,116 @@
 # RC / Nextendo Switcher
 
-**Package version 0.4.0.** This is a guided Ultrahand package. It manages RoomCircuit's `ldn_mitm` boot autostart and provides read-only diagnostics for the Prelude network settings.
+**Package version 0.5.0.** Reversible RoomCircuit LDN folder switch for Ultrahand. Prelude remains responsible for changing the network profile.
 
-## Important: there are two separate systems
+## Two separate controls
 
-- **Nextendo Prelude** applies the actual Nextendo / Nintendo network profile. It manages the active hosts file, DNS MITM settings, emuMMC PRODINFO policy, certificate trust resources and game-related components.
-- **RC / Nextendo Switcher** manages only whether RoomCircuit's LDN sysmodule starts at boot, using Atmosphère's `boot2.flag`.
+- **Prelude** chooses the network: NEXTENDO or NINTENDO. It manages hosts, DNS MITM, PRODINFO policy, certificate trust and Nextendo game resources.
+- **RC / Nextendo Switcher** enables or disables only the RoomCircuit LDN sysmodule by moving its complete Atmosphère content directory out of or back into the exact Title ID path.
 
-The current public Prelude NRO is a separate Homebrew Menu application. Its main menu performs the profile operation after the user selects a mode; it does not expose a documented command-line profile API. Ultrahand's `open` command opens overlay (`.ovl`) files, not arbitrary homebrew NROs. Consequently, this package cannot honestly claim to invoke Prelude or apply its profile in one button press. See [the architecture note](docs/PROFILE-SWITCH-ARCHITECTURE.md).
+The switcher does not try to reproduce Prelude's network-profile operations. You explicitly select the network in Prelude yourself.
 
 ## Menu
 
 | Entry | Actual effect |
 | --- | --- |
-| **Nextendo** | Disable RoomCircuit LDN boot autostart. Then run Prelude and select **NEXTENDO**. |
-| **RoomCircuit** | Enable RoomCircuit LDN boot autostart. Prelude's network profile is not changed. |
-| **Включить все** | Enable the only setting currently managed here: RoomCircuit LDN autostart. |
-| **Выключить все** | Disable the only setting currently managed here: RoomCircuit LDN autostart. |
-| **Откатить все настройки плагина** | Restore the saved original ON/OFF state of RoomCircuit's boot flag. |
-| **Диагностика сети** | Read-only view of DNS MITM and PRODINFO values used by Prelude. |
+| **Nextendo** | Rename the complete RoomCircuit directory from `4200000000000010` to `_4200000000000010`, then reboot. Afterwards select **NEXTENDO** in Prelude yourself. |
+| **RoomCircuit** | Restore the directory name, ensure `flags/boot2.flag` exists, then reboot. Select **NINTENDO** in Prelude yourself before this when returning to official servers. |
+| **Включить все** | Alias for enabling RoomCircuit. |
+| **Выключить все** | Alias for disabling RoomCircuit. |
+| **Восстановить RoomCircuit** | Restore the normal RoomCircuit directory and LDN autostart. |
+| **Диагностика сети** | Read-only view of Prelude's DNS MITM and PRODINFO settings. |
 
-All five state-changing entries require holding **A**. A reboot is requested only after a verified state change. The diagnostics submenu does not write anything.
+All state-changing actions require holding **A**. A reboot occurs only after a verified folder or boot-flag change, except when an already-renamed folder still has a live RoomCircuit process that must be unloaded.
 
-## Correct two-stage switching
+## Switching to Nextendo
 
-### To Nextendo
+1. Open **Ultrahand → Packages → RC / Nextendo Switcher**.
+2. Select **Nextendo** and hold **A**.
+3. The package moves:
+   `/atmosphere/contents/4200000000000010/`
+   to:
+   `/atmosphere/contents/_4200000000000010/`
+4. The complete RoomCircuit folder is preserved, including `exefs.nsp`, `toolbox.json`, `flags/`, configuration and other files. Only its directory name changes.
+5. The console reboots. Open Prelude and select **NEXTENDO**.
 
-1. In Ultrahand, select **Nextendo**. This only disables RoomCircuit LDN autostart and reboots if required.
-2. Open **Homebrew Menu → nextendo.nro**.
-3. Select **NEXTENDO** in Prelude and allow it to apply the profile and reboot.
-4. If Nextendo still reports `2123-0011`, inspect `/prelude_trace.txt` and the read-only **Диагностика сети** tables. Do not hand-edit PRODINFO or delete hosts files.
+The leading underscore makes the directory no longer match Atmosphère's expected `/atmosphere/contents/<program id>/` path. It is a reversible disable: the module's files are not deleted.
 
-### To RoomCircuit
+## Switching to RoomCircuit and official Nintendo servers
 
-1. Run Prelude from Homebrew Menu and select **NINTENDO** to remove the Nextendo-managed profile and restore Prelude's Nintendo baseline. Prelude may ask how to handle emuMMC PRODINFO; make that choice in Prelude itself.
-2. After Prelude reboots, open Ultrahand and select **RoomCircuit**. This enables RoomCircuit LDN autostart and reboots if required.
-3. Open RoomCircuit and verify its server/node connection. RoomCircuit provides online **Local Wireless** multiplayer; it is not a replacement for Nintendo's official online services.
+1. Open Prelude from Homebrew Menu and select **NINTENDO**. Let Prelude finish its own cleanup and reboot. This removes its Nextendo host redirections and trust-stack resources and restores its Nintendo-side network configuration.
+2. If Prelude asks about emuMMC PRODINFO, read the prompt carefully. Your supplied trace shows that you selected **keep the real PRODINFO** and Prelude wrote `blank_prodinfo_emummc=0`. That is consistent with preserving the real console identity for official authentication; it also means the real device identity is used with Nintendo's official servers. Do not edit PRODINFO manually.
+3. After Prelude reboots, open the switcher and select **RoomCircuit**.
+4. The package moves `_4200000000000010` back to `4200000000000010`, makes sure `flags/boot2.flag` exists, verifies the result and reboots.
+5. RoomCircuit LDN is now configured to start at boot. Open RoomCircuit and verify its server/node connection.
 
-The two-stage flow is deliberate: this package must not guess or recreate Prelude's hosts, certificate, DNS or PRODINFO operations.
+**Important:** RoomCircuit provides online Local Wireless multiplayer. It does not replace Nintendo's official online services. The two can be active together: Prelude controls the network configuration, while the RoomCircuit LDN sysmodule provides the local-wireless tunnel.
 
-## Diagnostics for Nextendo error 2123-0011
+## What the package changes
 
-The current Prelude source logs this exact warning when setting `blank_prodinfo_emummc=0` fails:
+Only these RoomCircuit paths are changed:
 
 ```text
-29 WARN: iniSetBlankProdinfoEmummc(false) a echoue -> risque 2123-0011
+/atmosphere/contents/4200000000000010/
+/atmosphere/contents/_4200000000000010/
 ```
 
-This applies to emuMMC. In Nextendo mode, Prelude expects the emuMMC value to be `0`; the Nintendo mode uses a separate PRODINFO policy. The **Диагностика сети** submenu displays:
-
-- `enable_dns_mitm`
-- `add_defaults_to_dns_hosts`
-- `blank_prodinfo_emummc`
-- `blank_prodinfo_sysmmc`
-
-Expected Nextendo values from the current Prelude source are DNS MITM enabled, Atmosphère default DNS hosts not merged, and `blank_prodinfo_emummc=0` on emuMMC. The diagnostic display only reads these values; it never changes them.
-
-Prelude selects the hosts file for the active environment. On emuMMC it may use `emummc_<ID>.txt` (when present) or `emummc.txt`; on sysMMC it uses `sysmmc.txt`. Do not assume `default.txt` is the active file, and do not replace the entire hosts directory.
-
-Nintendo documents 2123-0011 as a general network-service failure code, not proof by itself that RoomCircuit overwrote hosts. RoomCircuit's current console Makefile installs its LDN sysmodule, toolbox metadata and boot flag; it does not write Prelude's hosts, DNS or PRODINFO settings.
-
-## What this package changes
-
-Only this file is managed:
+The package uses a directory rename, not a file-by-file copy. It also ensures this marker exists when RoomCircuit is enabled:
 
 ```text
 /atmosphere/contents/4200000000000010/flags/boot2.flag
 ```
 
-The package verifies that the RoomCircuit sysmodule exists at:
+Before changing anything, it checks that the RoomCircuit module contains `exefs.nsp` and a `flags/` directory. It refuses to proceed if both directory names exist, neither exists, or the expected module structure is incomplete. It verifies the rename before notifying success or rebooting.
 
-```text
-/atmosphere/contents/4200000000000010/exefs.nsp
-```
-
-It does not replace, delete or move `exefs.nsp`. It never edits:
+It never edits or deletes:
 
 - `/atmosphere/hosts/`;
 - `/atmosphere/config/system_settings.ini`;
 - `/exosphere.ini` or PRODINFO;
 - `/atmosphere/exefs_patches/` or `/atmosphere/nro_patches/`;
-- Nextendo's `network_mitm` Title ID `4200000000000666`;
-- `/config/RoomCircuit/` or RoomCircuit user data.
+- Nextendo's separate `network_mitm` Title ID `4200000000000666`;
+- RoomCircuit's `exefs.nsp`, `toolbox.json`, config or user data.
 
-The Atmosphère path is shared by boots that use the same SD-card tree. The boot-flag change is therefore not isolated between emuMMC and sysMMC configurations using that SD root.
+The Atmosphère directory lives on the SD card, so this folder toggle affects boots that use the same SD Atmosphère tree, including emuMMC and sysMMC configurations sharing that SD root.
 
-## Rollback behavior
+## Prelude diagnostics and 2123-0011
 
-Before the first mode action, the package records whether `boot2.flag` existed:
+The read-only **Диагностика сети** page displays:
 
-- original ON → `state/v3_original_enabled.flag`;
-- original OFF → `state/v3_original_disabled.flag`;
-- `state/v3_baseline.flag` confirms the snapshot is complete.
+- `enable_dns_mitm`;
+- `add_defaults_to_dns_hosts`;
+- `blank_prodinfo_emummc`;
+- `blank_prodinfo_sysmmc`;
+- the path of Prelude's trace log (`/prelude_trace.txt`).
 
-Rollback restores the saved ON/OFF state and leaves the snapshot in place. To begin a new rollback history, remove the package's `state/` directory while the overlay is closed. Ambiguous or incomplete snapshots block mode changes.
+The current Prelude source logs this warning when it cannot set `blank_prodinfo_emummc=0` during Nextendo setup:
+
+```text
+29 WARN: iniSetBlankProdinfoEmummc(false) a echoue -> risque 2123-0011
+```
+
+This is a diagnostic lead for emuMMC, not proof that all 2123-0011 errors have the same cause. The package's diagnostics only read INI values; they do not prove network reachability or parse your active hosts file.
+
+Prelude chooses the active hosts file according to the boot environment: an emuMMC-specific file (`emummc_<ID>.txt` or `emummc.txt`) for emuMMC and `sysmmc.txt` for sysMMC. Do not assume `default.txt` is the active file and do not delete the hosts directory manually.
 
 ## Install / update
 
 1. Install RoomCircuit normally, including its Atmosphère sysmodule.
 2. Download this repository ZIP.
-3. Merge `switch/.packages/RC-NT-Switcher/` into the same path on the SD card. Overwrite the four INI files (`package.ini`, `state.ini`, `operations.ini`, `diagnostics.ini`) but **keep the existing `state/` directory** so the rollback baseline survives.
-4. Open **Ultrahand → Packages → RC / Nextendo Switcher**.
+3. Merge `switch/.packages/RC-NT-Switcher/` into the same path on the SD card. Overwrite `package.ini`, `operations.ini` and `diagnostics.ini`.
+4. Keep the existing RoomCircuit directory as-is. The switcher will rename it when you choose a mode.
+5. Open **Ultrahand → Packages → RC / Nextendo Switcher**.
 
-Requires **Ultrahand Overlay v2.6.0 or newer**. The package uses `;hold=true`, `exec` and a read-only `ini_file` table source.
+Requires **Ultrahand Overlay v2.6.0 or newer**. It uses the supported directory `move` command, `;hold=true`, and the forwarder package source.
 
-## Safety and verification
+The old v0.3.x state-marker files are no longer used. They may remain on the SD card; v0.5.0 does not delete them.
 
-- Checks the RoomCircuit flags directory and `exefs.nsp` before changing the boot flag.
-- Captures the baseline before changing the boot flag.
-- Checks the result after `touch` and `delete`; no reboot follows a failed postcondition.
-- Checks live module state with `module_is_active` and reboots only when needed.
-- Never modifies Prelude's network profile.
-- Read-only diagnostics do not write system settings.
-- Host-side tests model the Ultrahand v2.6.0 command behavior; they are not a substitute for testing on a physical Switch.
+## Developer verification
 
-Run tests with:
+Run:
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+The host-side tests model the folder move, boot-flag repair, conflict guards and read-only diagnostics. CI success does not replace testing on a physical Switch. See [the architecture note](docs/PROFILE-SWITCH-ARCHITECTURE.md).
