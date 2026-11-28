@@ -217,8 +217,6 @@ class PackageContractTests(unittest.TestCase):
                     self.assertIn(op, allowed, (label, section, raw))
 
     def test_diagnostics_uses_supported_table_sections_only(self):
-        for section in self.diag_text.split("\\n[")[1:]:
-            pass
         self.assertNotIn(";mode=text", self.diag_text)
         self.assertGreaterEqual(self.diag_text.count(";mode=table"), 3)
         self.assertIn("[*Диагностика сети]", self.package_text)
