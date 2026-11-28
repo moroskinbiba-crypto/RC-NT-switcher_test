@@ -192,7 +192,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertTrue(STATE_INI.is_file())
         self.assertTrue(OPS_INI.is_file())
         self.assertTrue(DIAG_INI.is_file())
-        self.assertIn(";mode=forwarder", self.package_sections["Диагностика сети"])
+        self.assertRegex(self.package_text, r"(?ms)^\\[Диагностика сети\\]\\n;mode=forwarder\\n")
         self.assertIn("package_source './diagnostics.ini'", self.package_sections["Диагностика сети"])
         self.assertIn("exec Capture ./state.ini", self.package_sections["RoomCircuit"])
         self.assertIn("exec Enable ./operations.ini", self.package_sections["RoomCircuit"])
