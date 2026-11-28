@@ -1,79 +1,97 @@
-# Profile-switch architecture and implementation boundary
+# Profile-switch architecture — v0.5.0
 
-## Ownership of settings
+## Responsibility split
 
-| Layer | Owner | Current behavior |
-| --- | --- | --- |
-| Nextendo hosts, DNS policy, PRODINFO policy, certificate trust and game patches | Nextendo Prelude | Applied by the Prelude NRO |
-| RoomCircuit LDN autostart | RC / Nextendo Switcher | Controls only /atmosphere/contents/4200000000000010/flags/boot2.flag |
-| RoomCircuit module, overlay and user configuration | RoomCircuit installer/app | Installed and updated by the RoomCircuit SD package |
+| Component | Responsibility |
+| --- | --- |
+| Nextendo Prelude | Applies NEXTENDO or NINTENDO network profile: hosts redirection, DNS MITM, PRODINFO policy, certificate trust and Nextendo game resources |
+| RC / Nextendo Switcher | Enables/disables RoomCircuit LDN by reversible rename of its Atmosphère content directory and ensures the boot2 flag on enable |
+| RoomCircuit | Runs the LDN Local Wireless tunnel and provides its room/node client |
 
-RoomCircuit's current console Makefile places ldn_mitm.nsp at Title ID 4200000000000010, copies toolbox.json and creates flags/boot2.flag. It does not write Prelude's hosts file, system_settings.ini or exosphere.ini. This describes the upstream console build target, not arbitrary third-party bundles.
+The user explicitly selects the network profile in Prelude. The Ultrahand package does not attempt to duplicate or automate Prelude.
 
-## Why this package cannot invoke Prelude
+## Directory switch
 
-The inspected Prelude mainline is v5.0.2 (commit c406284d22, 2026-11-20). It is a Homebrew Menu NRO. Its main(argc, argv) uses argv[0] to locate the running NRO for self-update; the network profile is selected through its interactive UI. No documented command-line profile argument or external request API is exposed.
+RoomCircuit's upstream console Makefile installs its sysmodule at:
 
-Ultrahand's documented open command opens overlay files (.ovl), not arbitrary homebrew NROs. An INI package therefore cannot safely call Prelude's internal profile functions just by adding a command.
+```text
+/atmosphere/contents/4200000000000010/
+  exefs.nsp
+  toolbox.json
+  flags/boot2.flag
+```
 
-Prelude is licensed under PolyForm Shield 1.0.0, whose stated exception restricts using the code to provide a product competing with Nextendo Network or products it provides. This project does not copy, fork or reimplement Prelude's profile engine.
+v0.5.0 uses the Ultrahand `move` command to rename the entire directory:
 
-**A true one-press switch requires an upstream-supported interface from Prelude's maintainer**, such as a documented request/status file protocol, IPC service or explicit CLI mode. The switcher could then request a mode, wait for a result marker, verify postconditions and only then reconcile RoomCircuit's boot flag. Until that interface exists, advertising one-button profile switching would be false.
+- RoomCircuit disabled: `/atmosphere/contents/_4200000000000010/`
+- RoomCircuit enabled: `/atmosphere/contents/4200000000000010/`
 
-## Safe guided workflow in v0.4.0
+Atmosphère's content override interface resolves a program using its exact `/atmosphere/contents/<program id>/` path. A directory with a leading underscore is no longer at the RoomCircuit program ID path, so its `exefs.nsp` and boot flag are not found by the RoomCircuit Title ID lookup. The entire tree remains on the SD card and is restored by moving it back.
 
-### Target Nextendo
+The package checks for exactly one of the two directory names and checks `exefs.nsp` plus `flags/` before moving. If both names exist, neither exists, or the tree is incomplete, it refuses the operation. After a successful move, it verifies the source disappeared and the destination exists before rebooting.
 
-1. Use the switcher's Nextendo entry to disable RoomCircuit LDN autostart. The action only changes the RoomCircuit boot flag and reboots if the running module must be unloaded.
-2. Launch /switch/nextendo.nro from Homebrew Menu.
-3. Choose NEXTENDO in Prelude. Prelude applies its own hosts, DNS, PRODINFO and trust-stack procedure and reboots.
-4. If connectivity still fails, use the read-only diagnostics submenu and inspect /prelude_trace.txt.
+## Mode transitions
 
-### Target RoomCircuit
+### Nextendo
 
-1. Launch Prelude and choose NINTENDO to remove the Nextendo-managed resources and apply Prelude's Nintendo-side policy. On emuMMC, make the PRODINFO choice inside Prelude; do not edit the file manually.
-2. After Prelude reboots, use the switcher's RoomCircuit entry to enable LDN autostart.
-3. Reboot and open RoomCircuit. Its purpose is online Local Wireless multiplayer; it is not a replacement for Nintendo's official online services.
+1. Ultrahand checks the normal RoomCircuit directory and the expected module structure.
+2. It renames `4200000000000010` to `_4200000000000010`.
+3. It reboots so a running LDN sysmodule is unloaded and the next boot cannot resolve the module from the exact program-ID path.
+4. The user opens Prelude and selects NEXTENDO.
 
-Prelude's NINTENDO selection is a specific security/configuration policy, not a promise that every official Nintendo online endpoint is reachable. Review the current Prelude screen and its PRODINFO explanation before confirming.
+The package does not change hosts, DNS, PRODINFO, certificates, patches, or Nextendo files.
 
-## 2123-0011 diagnostic path
+### RoomCircuit with official Nintendo network profile
 
-The current Prelude source applies Nextendo DNS settings with iniSetDnsMitm(true, false). On emuMMC it also attempts iniSetBlankProdinfoEmummc(false), and explicitly writes this trace warning if that operation fails:
+1. The user opens Prelude and selects NINTENDO. Prelude removes its own Nextendo redirections/resources and applies its Nintendo-side settings, then reboots.
+2. The user opens Ultrahand and selects RoomCircuit.
+3. If the directory is under the underscore name, the package first ensures `flags/boot2.flag` exists while the module remains disabled, then moves the whole directory back to its exact program-ID name.
+4. It verifies the module binary, boot flag and resulting directory name, then reboots.
 
-    29 WARN: iniSetBlankProdinfoEmummc(false) a echoue -> risque 2123-0011
+If the folder is already in its normal location but the old v0.3.1 switcher removed `boot2.flag`, v0.5.0 recreates and verifies that flag before rebooting.
 
-For a Nextendo emuMMC boot, inspect:
+The "Включить все" entry is an alias for RoomCircuit; "Выключить все" is an alias for Nextendo. "Восстановить RoomCircuit" restores the canonical active RoomCircuit directory and boot flag. There is no separate per-file snapshot because v0.5.0's managed operation is a reversible directory rename; the previous v0.3.x state-marker files are no longer used.
 
-- /exosphere.ini -> [exosphere] -> blank_prodinfo_emummc=0;
-- /atmosphere/config/system_settings.ini -> [atmosphere] -> enable_dns_mitm=u8!0x1;
-- add_defaults_to_dns_hosts=u8!0x0;
-- /prelude_trace.txt for the first failed operation, especially lines around 29 WARN.
+## PRODINFO and official Nintendo authentication
 
-The active Prelude hosts path is selected by boot environment. In emuMMC, Prelude reads the emuMMC ID and uses emummc_<ID>.txt if it exists, otherwise emummc.txt. On sysMMC it uses sysmmc.txt. The shared default.txt and the other NAND's explicit hosts file are not blindly overwritten.
+Prelude's NINTENDO mode owns PRODINFO policy. The source README explains that PRODINFO handling is a per-mode choice and that blanked identity on emuMMC cannot authenticate to official Nintendo online services. The user's supplied trace records a choice to keep the real PRODINFO and the resulting `blank_prodinfo_emummc=0`. The switcher preserves this choice and never edits `/exosphere.ini` or PRODINFO.
 
-The package diagnostic tables read the two INI files only; they do not prove network reachability or parse hosts contents. Do not repair a failure by deleting all hosts, changing PRODINFO directly or renaming arbitrary Atmosphere Title ID folders.
+Do not hand-edit PRODINFO or infer that the switcher changed this setting.
 
-Nintendo documents 2123-0011 as a general network-service failure code. The Prelude warning is a specific code-level lead for the emuMMC case, not proof that every 2123-0011 is caused by PRODINFO.
+## 2123-0011 diagnostics
 
-## Required upstream work for full automation
+The current Prelude source logs this warning when it fails to set `blank_prodinfo_emummc=0` during the Nextendo path:
 
-1. Ask Prelude maintainers for an officially supported profile request/status API.
-2. Define stable request states (queued, applying, applied, failed), target profile, request ID and result/error reporting.
-3. Preserve Prelude's own confirmation for emuMMC PRODINFO decisions; never silently choose a destructive or privacy-sensitive policy.
-4. Make the switcher wait for verified success before changing the RoomCircuit LDN boot flag.
-5. On failure, leave the prior RoomCircuit state untouched and expose the Prelude error/trace path.
-6. Test on both emuMMC and sysMMC, including interrupted requests, SD write failures, stale requests and RoomCircuit update reinstalls.
+```text
+29 WARN: iniSetBlankProdinfoEmummc(false) a echoue -> risque 2123-0011
+```
+
+This is a specific emuMMC diagnostic lead, not proof that every 2123-0011 is caused by PRODINFO. The package's diagnostics page only reads:
+
+- `/atmosphere/config/system_settings.ini`: `enable_dns_mitm`, `add_defaults_to_dns_hosts`;
+- `/exosphere.ini`: `blank_prodinfo_emummc`, `blank_prodinfo_sysmmc`.
+
+It also points to `/prelude_trace.txt`. It never writes these settings.
 
 ## Safety boundary
 
-v0.4.0 never edits:
+v0.5.0 only performs:
 
-- /atmosphere/hosts/;
-- /atmosphere/config/system_settings.ini;
-- /exosphere.ini or PRODINFO;
-- /atmosphere/exefs_patches/ or /atmosphere/nro_patches/;
-- Nextendo's separate network_mitm Title ID 4200000000000666;
-- /config/RoomCircuit/ or RoomCircuit user data.
+- rename `/atmosphere/contents/4200000000000010` to `/atmosphere/contents/_4200000000000010`;
+- rename it back;
+- create `flags/boot2.flag` in the RoomCircuit tree when enabling, with a post-write existence check.
 
-Only the RoomCircuit boot flag is changed. The new diagnostics are read-only.
+It does not edit:
+
+- `/atmosphere/hosts/`;
+- `/atmosphere/config/system_settings.ini`;
+- `/exosphere.ini` or PRODINFO;
+- `/atmosphere/exefs_patches/` or `/atmosphere/nro_patches/`;
+- Nextendo's separate `network_mitm` Title ID `4200000000000666`;
+- RoomCircuit's binary, `toolbox.json`, config, server selection, room data or user data.
+
+The Atmosphère tree is on the SD card and can be shared by emuMMC/sysMMC boots; the directory rename therefore affects boots using the same SD root.
+
+## Verification boundary
+
+Host tests model the Ultrahand command semantics and the directory state machine. They do not execute on Atmosphère and cannot prove that the installed RoomCircuit build is ABI-compatible with the user's firmware. Physical Switch testing remains required.
