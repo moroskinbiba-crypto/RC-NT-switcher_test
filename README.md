@@ -87,7 +87,7 @@ The package does not check the installed RoomCircuit build against the current A
 
 The **Nextendo** menu entry only disables RoomCircuit autostart; use the official Prelude application to switch the actual network profile.
 
-A reboot is required because Atmosphère reads the boot flag during startup. Changing the flag does not unload or launch an already-running sysmodule in place.
+A reboot is required because Atmosphère reads the boot flag during startup. Changing the flag does not unload or launch an already-running sysmodule in place.\n\n**RoomCircuit reinstall/update note:** its current build/install Makefile creates `flags/boot2.flag`. Reinstalling the full SD package or applying a repair that restores this file can re-enable autostart. After such an update, choose **Nextendo** again if you want RoomCircuit autostart off.
 
 ## Developer verification
 
