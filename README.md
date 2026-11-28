@@ -1,31 +1,66 @@
 # RC / Nextendo Switcher
 
-**Package version 0.3.1.** Ultrahand package with five actions for controlling the **RoomCircuit LDN autostart flag** and restoring its saved original state.
+**Package version 0.4.0.** This is a guided Ultrahand package. It manages RoomCircuit's `ldn_mitm` boot autostart and provides read-only diagnostics for the Prelude network settings.
+
+## Important: there are two separate systems
+
+- **Nextendo Prelude** applies the actual Nextendo / Nintendo network profile. It manages the active hosts file, DNS MITM settings, emuMMC PRODINFO policy, certificate trust resources and game-related components.
+- **RC / Nextendo Switcher** manages only whether RoomCircuit's LDN sysmodule starts at boot, using Atmosphère's `boot2.flag`.
+
+The current public Prelude NRO is a separate Homebrew Menu application. Its main menu performs the profile operation after the user selects a mode; it does not expose a documented command-line profile API. Ultrahand's `open` command opens overlay (`.ovl`) files, not arbitrary homebrew NROs. Consequently, this package cannot honestly claim to invoke Prelude or apply its profile in one button press. See [the architecture note](docs/PROFILE-SWITCH-ARCHITECTURE.md).
 
 ## Menu
 
-| Action | Effect |
+| Entry | Actual effect |
 | --- | --- |
-| **Nextendo** | Disable RoomCircuit `ldn_mitm` autostart |
-| **RoomCircuit** | Enable RoomCircuit `ldn_mitm` autostart |
-| **Включить все** | Enable every setting currently managed by this package |
-| **Выключить все** | Disable every setting currently managed by this package |
-| **Откатить все настройки плагина** | Restore the state captured before the first change |
+| **Nextendo** | Disable RoomCircuit LDN boot autostart. Then run Prelude and select **NEXTENDO**. |
+| **RoomCircuit** | Enable RoomCircuit LDN boot autostart. Prelude's network profile is not changed. |
+| **Включить все** | Enable the only setting currently managed here: RoomCircuit LDN autostart. |
+| **Выключить все** | Disable the only setting currently managed here: RoomCircuit LDN autostart. |
+| **Откатить все настройки плагина** | Restore the saved original ON/OFF state of RoomCircuit's boot flag. |
+| **Диагностика сети** | Read-only view of DNS MITM and PRODINFO values used by Prelude. |
 
-All actions require holding **A**. A reboot is requested only after a verified state change. Selecting a mode that is already active does not reboot.
+All five state-changing entries require holding **A**. A reboot is requested only after a verified state change. The diagnostics submenu does not write anything.
 
-## Important: what “Nextendo” means in this package
+## Correct two-stage switching
 
-This package does **not** invoke Nextendo Prelude and does **not** apply the full Nextendo network profile.
+### To Nextendo
 
-At present, it controls exactly one Atmosphère setting: whether RoomCircuit's `ldn_mitm` is launched at boot. Therefore:
-- **RoomCircuit** creates/enables the RoomCircuit boot flag.
-- **Nextendo** removes/disables that same RoomCircuit boot flag.
-- The two “all” actions currently do the same thing as their corresponding single-mode actions because this package manages only one setting.
+1. In Ultrahand, select **Nextendo**. This only disables RoomCircuit LDN autostart and reboots if required.
+2. Open **Homebrew Menu → nextendo.nro**.
+3. Select **NEXTENDO** in Prelude and allow it to apply the profile and reboot.
+4. If Nextendo still reports `2123-0011`, inspect `/prelude_trace.txt` and the read-only **Диагностика сети** tables. Do not hand-edit PRODINFO or delete hosts files.
 
-Nextendo Prelude is a separate application. Its official documentation says it switches between Nextendo Network and Nintendo's official servers by applying multiple Atmosphère settings and files (hosts, DNS MITM, PRODINFO handling, certificate trust, game patches, and more), then rebooting. This package deliberately leaves those files untouched. To actually enter Nextendo mode, run Prelude and select **NEXTENDO** there. Do not treat this package's **Nextendo** entry as a replacement for Prelude.
+### To RoomCircuit
 
-## What is changed
+1. Run Prelude from Homebrew Menu and select **NINTENDO** to remove the Nextendo-managed profile and restore Prelude's Nintendo baseline. Prelude may ask how to handle emuMMC PRODINFO; make that choice in Prelude itself.
+2. After Prelude reboots, open Ultrahand and select **RoomCircuit**. This enables RoomCircuit LDN autostart and reboots if required.
+3. Open RoomCircuit and verify its server/node connection. RoomCircuit provides online **Local Wireless** multiplayer; it is not a replacement for Nintendo's official online services.
+
+The two-stage flow is deliberate: this package must not guess or recreate Prelude's hosts, certificate, DNS or PRODINFO operations.
+
+## Diagnostics for Nextendo error 2123-0011
+
+The current Prelude source logs this exact warning when setting `blank_prodinfo_emummc=0` fails:
+
+```text
+29 WARN: iniSetBlankProdinfoEmummc(false) a echoue -> risque 2123-0011
+```
+
+This applies to emuMMC. In Nextendo mode, Prelude expects the emuMMC value to be `0`; the Nintendo mode uses a separate PRODINFO policy. The **Диагностика сети** submenu displays:
+
+- `enable_dns_mitm`
+- `add_defaults_to_dns_hosts`
+- `blank_prodinfo_emummc`
+- `blank_prodinfo_sysmmc`
+
+Expected Nextendo values from the current Prelude source are DNS MITM enabled, Atmosphère default DNS hosts not merged, and `blank_prodinfo_emummc=0` on emuMMC. The diagnostic display only reads these values; it never changes them.
+
+Prelude selects the hosts file for the active environment. On emuMMC it may use `emummc_<ID>.txt` (when present) or `emummc.txt`; on sysMMC it uses `sysmmc.txt`. Do not assume `default.txt` is the active file, and do not replace the entire hosts directory.
+
+Nintendo documents 2123-0011 as a general network-service failure code, not proof by itself that RoomCircuit overwrote hosts. RoomCircuit's current console Makefile installs its LDN sysmodule, toolbox metadata and boot flag; it does not write Prelude's hosts, DNS or PRODINFO settings.
+
+## What this package changes
 
 Only this file is managed:
 
@@ -33,68 +68,54 @@ Only this file is managed:
 /atmosphere/contents/4200000000000010/flags/boot2.flag
 ```
 
-Atmosphère documents `boot2.flag` as the per-program flag indicating that a program should be launched during the `boot2` process. RoomCircuit's build Makefile installs its sysmodule at Title ID `4200000000000010`, creates the `flags` directory and touches this flag.
-
-The package verifies that the RoomCircuit sysmodule binary exists at:
+The package verifies that the RoomCircuit sysmodule exists at:
 
 ```text
 /atmosphere/contents/4200000000000010/exefs.nsp
 ```
 
-It does not replace, delete or move `exefs.nsp`. The binary remains the user's installed version.
+It does not replace, delete or move `exefs.nsp`. It never edits:
 
-**Scope note:** the Atmosphère directory is on the SD card, not stored separately per emuMMC/sysMMC profile. The flag change therefore applies to boots that use this SD-card Atmosphère tree, including both emuMMC and sysMMC configurations that share the same SD root.
+- `/atmosphere/hosts/`;
+- `/atmosphere/config/system_settings.ini`;
+- `/exosphere.ini` or PRODINFO;
+- `/atmosphere/exefs_patches/` or `/atmosphere/nro_patches/`;
+- Nextendo's `network_mitm` Title ID `4200000000000666`;
+- `/config/RoomCircuit/` or RoomCircuit user data.
+
+The Atmosphère path is shared by boots that use the same SD-card tree. The boot-flag change is therefore not isolated between emuMMC and sysMMC configurations using that SD root.
 
 ## Rollback behavior
 
 Before the first mode action, the package records whether `boot2.flag` existed:
-- original state ON → `state/v3_original_enabled.flag`;
-- original state OFF → `state/v3_original_disabled.flag`;
+
+- original ON → `state/v3_original_enabled.flag`;
+- original OFF → `state/v3_original_disabled.flag`;
 - `state/v3_baseline.flag` confirms the snapshot is complete.
 
-The snapshot preserves the marker's **presence or absence**, not arbitrary custom bytes inside it. Atmosphère treats this as a presence flag, and RoomCircuit's installer creates it as an empty file. Do not repurpose this path for custom data.\n\nThe snapshot is saved under:
-
-```text
-/switch/.packages/RC-NT-Switcher/state/
-```
-
-Rollback restores the saved ON/OFF state and leaves the snapshot in place, so it can be used repeatedly. To begin a new rollback history, remove the package's `state/` directory while the overlay is closed; the next mode action captures a new baseline.
-
-The package can migrate the known snapshot markers from v0.2.0 on the next mode action. If the old snapshot is ambiguous or incomplete, mode changes are blocked rather than guessing.
+Rollback restores the saved ON/OFF state and leaves the snapshot in place. To begin a new rollback history, remove the package's `state/` directory while the overlay is closed. Ambiguous or incomplete snapshots block mode changes.
 
 ## Install / update
 
 1. Install RoomCircuit normally, including its Atmosphère sysmodule.
-2. Download the ZIP from **Code → Download ZIP**.
-3. Merge `switch/.packages/RC-NT-Switcher/` into the same path on the SD card. When updating, overwrite the three INI files but **keep the existing `state/` directory** so the rollback baseline survives.
+2. Download this repository ZIP.
+3. Merge `switch/.packages/RC-NT-Switcher/` into the same path on the SD card. Overwrite the four INI files (`package.ini`, `state.ini`, `operations.ini`, `diagnostics.ini`) but **keep the existing `state/` directory** so the rollback baseline survives.
 4. Open **Ultrahand → Packages → RC / Nextendo Switcher**.
 
-Requires **Ultrahand Overlay v2.6.0 or newer**. The package uses the current `;hold=true` directive and the current interpreter's `exec` behavior.
+Requires **Ultrahand Overlay v2.6.0 or newer**. The package uses `;hold=true`, `exec` and a read-only `ini_file` table source.
 
-## Safety behavior
+## Safety and verification
 
-- Checks the RoomCircuit flags directory and `exefs.nsp` before making changes.
+- Checks the RoomCircuit flags directory and `exefs.nsp` before changing the boot flag.
 - Captures the baseline before changing the boot flag.
-- Checks the actual result after `touch` and `delete`; Ultrahand's `touch` command is best-effort, so a failed file creation must not trigger a reboot.\n- Checks the live sysmodule with `module_is_active`; if the boot flag and process state disagree, it reboots to apply the selected state.
-- Does not reboot when the desired state is already present.
-- Blocks mode changes if the saved rollback markers are inconsistent.
-- Never changes the RoomCircuit binary, its config, selected node, room data, or app data.
-- Never changes Nextendo Prelude files or settings.
+- Checks the result after `touch` and `delete`; no reboot follows a failed postcondition.
+- Checks live module state with `module_is_active` and reboots only when needed.
+- Never modifies Prelude's network profile.
+- Read-only diagnostics do not write system settings.
+- Host-side tests model the Ultrahand v2.6.0 command behavior; they are not a substitute for testing on a physical Switch.
 
-## Compatibility and limitations
-
-The package does not check the installed RoomCircuit build against the current Atmosphère version. The presence of `exefs.nsp` only proves that a binary file exists, not that it is compatible or unmodified. Keep RoomCircuit and Atmosphère versions compatible.
-
-The **Nextendo** menu entry only disables RoomCircuit autostart; use the official Prelude application to switch the actual network profile.
-
-A reboot is required because Atmosphère reads the boot flag during startup. Changing the flag does not unload or launch an already-running sysmodule in place.\n\n**RoomCircuit reinstall/update note:** its current build/install Makefile creates `flags/boot2.flag`. Reinstalling the full SD package or applying a repair that restores this file can re-enable autostart. After such an update, choose **Nextendo** again if you want RoomCircuit autostart off.
-
-## Developer verification
-
-Run:
+Run tests with:
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
-
-Tests include a small host-side model of the command behavior verified against Ultrahand v2.6.0 source. They are not a substitute for testing the package on a physical Switch. See [the full audit](docs/AUDIT-2026-11-28.md).
