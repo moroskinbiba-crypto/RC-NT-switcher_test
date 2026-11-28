@@ -1,6 +1,6 @@
 # RC / Nextendo Switcher
 
-Ultrahand package with five actions for controlling the **RoomCircuit LDN autostart flag** and restoring its saved original state.
+**Package version 0.3.1.** Ultrahand package with five actions for controlling the **RoomCircuit LDN autostart flag** and restoring its saved original state.
 
 ## Menu
 
