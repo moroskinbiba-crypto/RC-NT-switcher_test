@@ -54,8 +54,8 @@ class PackageContractTests(unittest.TestCase):
             block = self.text.split(f"[{name}]", 1)[1]
             self.assertRegex(block.split("[", 1)[0], r"(?m)^;mode=hold$")
 
-    def test_every_mutating_action_first_captures_original_flag_state(self):
-        for name in EXPECTED_SECTIONS:
+    def test_each_mode_action_captures_original_flag_state_once(self):
+        for name in ("Nextendo", "RoomCircuit", "Включить все", "Выключить все"):
             commands = self.entries[name]
             joined = "\n".join(commands)
             self.assertIn(f"path_exists {MODULE}/flags", joined)
@@ -64,6 +64,7 @@ class PackageContractTests(unittest.TestCase):
             self.assertIn(f"touch {BASELINE}", joined)
             self.assertIn(f"!path_exists {FLAG}", joined)
             self.assertIn(f"touch {ABSENT}", joined)
+        self.assertNotIn(f"touch {BASELINE}", self.entries["Откатить все настройки плагина"])
 
     def test_individual_and_bulk_enable_are_idempotent(self):
         for name in ("RoomCircuit", "Включить все"):
@@ -91,7 +92,9 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn(f"!path_exists {FLAG}", commands)
         self.assertIn("No rollback snapshot yet.", " ".join(commands))
 
-    def test_no_system_paths_outside_roomcircuit_boot_flag_are_mutated(self):
+    def test_only_roomcircuit_boot_flag_and_private_snapshot_are_mutated(self):
+        allowed_copy_pairs = {(FLAG, BACKUP), (BACKUP, FLAG)}
+        allowed_package_paths = {STATE, BASELINE, BACKUP, ABSENT}
         for name, commands in self.entries.items():
             for command in commands:
                 parts = command.split()
@@ -103,13 +106,9 @@ class PackageContractTests(unittest.TestCase):
                     if path.startswith("/"):
                         self.assertEqual(path, FLAG, (name, command))
                     else:
-                        self.assertIn(path, {STATE, BASELINE, BACKUP, ABSENT}, (name, command))
+                        self.assertIn(path, allowed_package_paths, (name, command))
                 elif op == "copy":
-                    self.assertIn(
-                        tuple(parts[1:3]),
-                        {(FLAG, BACKUP), (BACKUP, FLAG)},
-                        (name, command),
-                    )
+                    self.assertIn(tuple(parts[1:3]), allowed_copy_pairs, (name, command))
         self.assertNotRegex(
             self.text,
             r"(?m)^(?:delete|touch|move|copy|mirror_delete|mirror_copy)\s+/(?:atmosphere/hosts|atmosphere/config|exefs_patches|nro_patches|exosphere\.ini|config/RoomCircuit)",
