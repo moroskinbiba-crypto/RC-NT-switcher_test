@@ -53,7 +53,7 @@ class UltrahandInterpreterModel:
     postcondition to prove the file operation worked.
     """
 
-    def __init__(self, *, initial_flag=False, module=True, flags_dir=True,
+    def __init__(self, *, initial_flag=False, active=None, module=True, flags_dir=True,
                  fail_touches=(), fail_deletes=()):
         self.files = set()
         self.dirs = {"/", "/atmosphere", "/atmosphere/contents",
@@ -63,6 +63,7 @@ class UltrahandInterpreterModel:
         self.reboots = 0
         self.fail_touches = set(fail_touches)
         self.fail_deletes = set(fail_deletes)
+        self.active = bool(initial_flag) if active is None else bool(active)
         if module:
             self.dirs.add(MODULE)
             if flags_dir:
@@ -144,10 +145,15 @@ class UltrahandInterpreterModel:
                     path = self.resolve(parts[1])
                     if path not in self.fail_deletes:
                         self.files.discard(path)
+            elif op == "module_is_active":
+                command_success = self.active
+            elif op == "!module_is_active":
+                command_success = not self.active
             elif op == "notify":
                 self.notifications.append(" ".join(parts[1:]))
             elif op == "reboot":
                 self.reboots += 1
+                self.active = FLAG in self.files
             elif op == "exec":
                 if len(parts) < 3:
                     command_success = False
@@ -194,8 +200,8 @@ class PackageContractTests(unittest.TestCase):
             self.assertIn(";hold=true", self.package_text.split(f"[{action}]", 1)[1].split("[", 1)[0])
 
     def test_helpers_use_only_supported_command_families(self):
-        allowed = {"try:", "path_exists", "!path_exists", "touch", "delete",
-                    "notify", "reboot", "exec"}
+        allowed = {"try:", "path_exists", "!path_exists", "module_is_active",
+                    "!module_is_active", "touch", "delete", "notify", "reboot", "exec"}
         for label, sections in (("state.ini", self.state_sections),
                                 ("operations.ini", self.ops_sections)):
             for section, commands in sections.items():
@@ -280,6 +286,20 @@ class PackageContractTests(unittest.TestCase):
         model.action("Nextendo")
         self.assertEqual(model.reboots, 1)
         self.assertNotIn(FLAG, model.files)
+
+    def test_flag_on_but_inactive_module_reboots_to_apply_enabled_mode(self):
+        model = UltrahandInterpreterModel(initial_flag=True, active=False)
+        model.action("RoomCircuit")
+        self.assertIn(FLAG, model.files)
+        self.assertTrue(model.active)
+        self.assertEqual(model.reboots, 1)
+
+    def test_flag_off_but_active_module_reboots_to_unload_disabled_mode(self):
+        model = UltrahandInterpreterModel(initial_flag=False, active=True)
+        model.action("Nextendo")
+        self.assertNotIn(FLAG, model.files)
+        self.assertFalse(model.active)
+        self.assertEqual(model.reboots, 1)
 
     def test_failed_touch_does_not_reboot_or_claim_success(self):
         model = UltrahandInterpreterModel(
