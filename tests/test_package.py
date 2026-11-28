@@ -8,6 +8,7 @@ PACKAGE_DIR = "switch/.packages/RC-NT-Switcher"
 PACKAGE = ROOT / PACKAGE_DIR / "package.ini"
 STATE_INI = ROOT / PACKAGE_DIR / "state.ini"
 OPS_INI = ROOT / PACKAGE_DIR / "operations.ini"
+DIAG_INI = ROOT / PACKAGE_DIR / "diagnostics.ini"
 
 MODULE = "/atmosphere/contents/4200000000000010"
 FLAGS_DIR = MODULE + "/flags"
@@ -27,6 +28,7 @@ ACTIONS = {
     "Выключить все",
     "Откатить все настройки плагина",
 }
+MENU_ENTRIES = ACTIONS | {"Диагностика сети"}
 
 
 def parse_sections(text):
@@ -182,11 +184,16 @@ class PackageContractTests(unittest.TestCase):
         cls.state_sections = parse_sections(cls.state_text)
         cls.ops_text = OPS_INI.read_text(encoding="utf-8")
         cls.ops_sections = parse_sections(cls.ops_text)
+        cls.diag_text = DIAG_INI.read_text(encoding="utf-8")
+        cls.diag_sections = parse_sections(cls.diag_text)
 
     def test_package_has_five_requested_actions_and_helpers(self):
-        self.assertEqual(set(self.package_sections), ACTIONS)
+        self.assertEqual(set(self.package_sections), MENU_ENTRIES)
         self.assertTrue(STATE_INI.is_file())
         self.assertTrue(OPS_INI.is_file())
+        self.assertTrue(DIAG_INI.is_file())
+        self.assertIn(";mode=forwarder", self.package_sections["Диагностика сети"])
+        self.assertIn("package_source './diagnostics.ini'", self.package_sections["Диагностика сети"])
         self.assertIn("exec Capture ./state.ini", self.package_sections["RoomCircuit"])
         self.assertIn("exec Enable ./operations.ini", self.package_sections["RoomCircuit"])
         self.assertIn("exec Disable ./operations.ini", self.package_sections["Nextendo"])
@@ -194,7 +201,7 @@ class PackageContractTests(unittest.TestCase):
     def test_correct_ultrahand_header_and_hold_syntax(self):
         for key in ("title", "version", "creator", "about"):
             self.assertRegex(self.package_text, rf"(?m)^;{key}=")
-        self.assertIn(";version=0.3.1", self.package_text)
+        self.assertIn(";version=0.4.0", self.package_text)
         self.assertNotIn(";mode=hold", self.package_text)
         for action in ACTIONS:
             self.assertIn(";hold=true", self.package_text.split(f"[{action}]", 1)[1].split("[", 1)[0])
@@ -208,6 +215,22 @@ class PackageContractTests(unittest.TestCase):
                 for raw in commands:
                     op = shlex.split(raw)[0]
                     self.assertIn(op, allowed, (label, section, raw))
+
+    def test_diagnostics_read_only_views_cover_prelude_settings(self):
+        self.assertIn("ini_file /atmosphere/config/system_settings.ini", self.diag_text)
+        self.assertIn("ini_file /exosphere.ini", self.diag_text)
+        self.assertIn("{ini_file(atmosphere, enable_dns_mitm)}", self.diag_text)
+        self.assertIn("{ini_file(atmosphere, add_defaults_to_dns_hosts)}", self.diag_text)
+        self.assertIn("{ini_file(exosphere, blank_prodinfo_emummc)}", self.diag_text)
+        self.assertIn("/prelude_trace.txt", self.diag_text)
+        forbidden = {"touch", "delete", "move", "copy", "mirror_delete",
+                     "mirror_copy", "set-ini-val", "set-ini-key",
+                     "remove-ini-key", "add-ini-section"}
+        for raw in self.diag_text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith((";", "[", "'")):
+                continue
+            self.assertNotIn(shlex.split(line)[0], forbidden, raw)
 
     def test_state_capture_guards_against_missing_sysmodule_binary(self):
         self.assertIn(f"path_exists {EXEFS}", self.state_text)
@@ -228,9 +251,9 @@ class PackageContractTests(unittest.TestCase):
                 target = shlex.split(line)[1]
                 if target.startswith("/"):
                     self.assertEqual(target, allowed_system_target, raw)
-        self.assertNotIn("4200000000000666", self.package_text + self.state_text + self.ops_text)
+        self.assertNotIn("4200000000000666", self.package_text + self.state_text + self.ops_text + self.diag_text)
         self.assertNotRegex(
-            self.package_text + self.state_text + self.ops_text,
+            self.package_text + self.state_text + self.ops_text + self.diag_text,
             r"(?m)^(?:delete|touch|move|copy|mirror_delete|mirror_copy)\s+/(?:atmosphere/hosts|atmosphere/config|exefs_patches|nro_patches|exosphere\.ini|config/RoomCircuit)",
         )
 
