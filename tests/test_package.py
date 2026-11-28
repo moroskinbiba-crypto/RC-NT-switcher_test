@@ -6,27 +6,24 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = "switch/.packages/RC-NT-Switcher"
 PACKAGE = ROOT / PACKAGE_DIR / "package.ini"
-STATE_INI = ROOT / PACKAGE_DIR / "state.ini"
 OPS_INI = ROOT / PACKAGE_DIR / "operations.ini"
+DIAG_INI = ROOT / PACKAGE_DIR / "diagnostics.ini"
 
-MODULE = "/atmosphere/contents/4200000000000010"
-FLAGS_DIR = MODULE + "/flags"
-FLAG = FLAGS_DIR + "/boot2.flag"
-EXEFS = MODULE + "/exefs.nsp"
-
-STATE = "/switch/.packages/RC-NT-Switcher/state"
-BASELINE = STATE + "/v3_baseline.flag"
-ORIGINAL_ON = STATE + "/v3_original_enabled.flag"
-ORIGINAL_OFF = STATE + "/v3_original_disabled.flag"
-INVALID = STATE + "/v3_invalid.flag"
+CONTENTS = "/atmosphere/contents"
+MODULE = CONTENTS + "/4200000000000010"
+DISABLED = CONTENTS + "/_4200000000000010"
+EXEFS = "exefs.nsp"
+FLAGS = "flags"
+BOOT_FLAG = "flags/boot2.flag"
 
 ACTIONS = {
     "Nextendo",
     "RoomCircuit",
     "Включить все",
     "Выключить все",
-    "Откатить все настройки плагина",
+    "Восстановить RoomCircuit",
 }
+MENU_ENTRIES = ACTIONS | {"*Диагностика сети"}
 
 
 def parse_sections(text):
@@ -45,67 +42,49 @@ def parse_sections(text):
 
 
 class UltrahandInterpreterModel:
-    """Small host model of the command behavior verified in Ultrahand v2.6.0 source.
+    """Host model for the package's filesystem branches and Ultrahand v2.6.0 try semantics."""
 
-    It intentionally models try: as the current source does: a successful try block
-    returns when the next try: label is reached; a failed block falls through.
-    It also models touch as best-effort and requires an explicit path_exists
-    postcondition to prove the file operation worked.
-    """
-
-    def __init__(self, *, initial_flag=False, active=None, module=True, flags_dir=True,
-                 fail_touches=(), fail_deletes=()):
+    def __init__(
+        self, *, folder="active", bootflag=True, active=True, module=True,
+        exefs=True, flags=True, fail_moves=(), fail_touches=(),
+    ):
         self.files = set()
-        self.dirs = {"/", "/atmosphere", "/atmosphere/contents",
-                     "/switch", "/switch/.packages",
-                     "/switch/.packages/RC-NT-Switcher"}
+        self.dirs = {"/", "/atmosphere", CONTENTS}
         self.notifications = []
         self.reboots = 0
+        self.active = bool(active)
+        self.fail_moves = set(fail_moves)
         self.fail_touches = set(fail_touches)
-        self.fail_deletes = set(fail_deletes)
-        self.active = bool(initial_flag) if active is None else bool(active)
-        if module:
-            self.dirs.add(MODULE)
-            if flags_dir:
-                self.dirs.add(FLAGS_DIR)
-            self.files.add(EXEFS)
-        elif flags_dir:
-            self.dirs.add(MODULE)
-            self.dirs.add(FLAGS_DIR)
-        if initial_flag:
-            self.files.add(FLAG)
 
+        if module and folder in {"active", "disabled"}:
+            base = MODULE if folder == "active" else DISABLED
+            self.dirs.add(base)
+            if flags:
+                self.dirs.add(base + "/flags")
+            if exefs:
+                self.files.add(base + "/exefs.nsp")
+            self.files.add(base + "/toolbox.json")
+            self.dirs.add(base + "/config")
+            self.files.add(base + "/config/roomcircuit.ini")
+            if bootflag:
+                self.files.add(base + "/" + BOOT_FLAG)
         self.ini = {
             "package.ini": parse_sections(PACKAGE.read_text(encoding="utf-8")),
-            "state.ini": parse_sections(STATE_INI.read_text(encoding="utf-8")),
             "operations.ini": parse_sections(OPS_INI.read_text(encoding="utf-8")),
         }
 
-    @staticmethod
-    def resolve(path):
-        if path.startswith("./"):
-            return "/switch/.packages/RC-NT-Switcher/" + path[2:]
-        return path
-
     def exists(self, path):
-        resolved = self.resolve(path)
-        return resolved in self.files or resolved in self.dirs
+        return path in self.files or path in self.dirs
 
-    def ensure_parent_dirs(self, path):
-        parent = path.rsplit("/", 1)[0]
-        if not parent:
-            return
-        pieces = parent.split("/")
-        current = ""
-        for piece in pieces:
-            if not piece:
-                current = "/"
-                continue
-            if current == "/":
-                current += piece
-            else:
-                current += "/" + piece
-            self.dirs.add(current)
+    def _move_tree(self, source, destination):
+        if source in self.fail_moves or not self.exists(source) or self.exists(destination):
+            return False
+        for collection in (self.files, self.dirs):
+            moving = [p for p in collection if p == source or p.startswith(source + "/")]
+            for old in moving:
+                collection.remove(old)
+                collection.add(destination + old[len(source):])
+        return True
 
     def run_section(self, ini_name, section_name):
         commands = self.ini[ini_name][section_name]
@@ -132,19 +111,17 @@ class UltrahandInterpreterModel:
                 command_success = len(parts) >= 2 and self.exists(parts[1])
             elif op == "!path_exists":
                 command_success = len(parts) >= 2 and not self.exists(parts[1])
+            elif op == "move":
+                command_success = len(parts) >= 3 and self._move_tree(parts[1], parts[2])
             elif op == "touch":
                 if len(parts) >= 2:
-                    path = self.resolve(parts[1])
+                    path = parts[1]
                     if path not in self.fail_touches:
-                        self.ensure_parent_dirs(path)
+                        parent = path.rsplit("/", 1)[0]
+                        if parent:
+                            self.dirs.add(parent)
                         self.files.add(path)
-                # The actual Ultrahand touch handler does not set command failure
-                # when fopen fails; package logic must verify with path_exists.
-            elif op == "delete":
-                if len(parts) >= 2:
-                    path = self.resolve(parts[1])
-                    if path not in self.fail_deletes:
-                        self.files.discard(path)
+                # Ultrahand touch is best-effort; explicit path_exists verifies it.
             elif op == "module_is_active":
                 command_success = self.active
             elif op == "!module_is_active":
@@ -153,17 +130,15 @@ class UltrahandInterpreterModel:
                 self.notifications.append(" ".join(parts[1:]))
             elif op == "reboot":
                 self.reboots += 1
-                self.active = FLAG in self.files
+                self.active = MODULE in self.dirs and MODULE + "/" + BOOT_FLAG in self.files
             elif op == "exec":
                 if len(parts) < 3:
                     command_success = False
                     continue
-                section = parts[1]
-                target = Path(parts[2]).name
-                target_ini = "state.ini" if target == "state.ini" else "operations.ini"
-                previous_success = command_success
-                nested_success = self.run_section(target_ini, section)
-                command_success = previous_success and nested_success
+                target_name = Path(parts[2]).name
+                target_ini = "operations.ini" if target_name == "operations.ini" else target_name
+                nested_success = self.run_section(target_ini, parts[1])
+                command_success = command_success and nested_success
             else:
                 raise AssertionError(f"Unmodelled Ultrahand command: {raw}")
 
@@ -178,206 +153,224 @@ class PackageContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.package_text = PACKAGE.read_text(encoding="utf-8")
         cls.package_sections = parse_sections(cls.package_text)
-        cls.state_text = STATE_INI.read_text(encoding="utf-8")
-        cls.state_sections = parse_sections(cls.state_text)
         cls.ops_text = OPS_INI.read_text(encoding="utf-8")
         cls.ops_sections = parse_sections(cls.ops_text)
+        cls.diag_text = DIAG_INI.read_text(encoding="utf-8")
 
-    def test_package_has_five_requested_actions_and_helpers(self):
-        self.assertEqual(set(self.package_sections), ACTIONS)
-        self.assertTrue(STATE_INI.is_file())
-        self.assertTrue(OPS_INI.is_file())
-        self.assertIn("exec Capture ./state.ini", self.package_sections["RoomCircuit"])
-        self.assertIn("exec Enable ./operations.ini", self.package_sections["RoomCircuit"])
+    def test_package_has_two_modes_bulk_aliases_restore_and_diagnostics(self):
+        self.assertEqual(set(self.package_sections), MENU_ENTRIES)
         self.assertIn("exec Disable ./operations.ini", self.package_sections["Nextendo"])
+        self.assertIn("exec Enable ./operations.ini", self.package_sections["RoomCircuit"])
+        self.assertIn("exec Enable ./operations.ini", self.package_sections["Включить все"])
+        self.assertIn("exec Disable ./operations.ini", self.package_sections["Выключить все"])
+        self.assertIn("exec Enable ./operations.ini", self.package_sections["Восстановить RoomCircuit"])
+        self.assertIn("package_source './diagnostics.ini'", self.package_sections["*Диагностика сети"])
 
-    def test_correct_ultrahand_header_and_hold_syntax(self):
+    def test_package_header_and_hold_syntax(self):
         for key in ("title", "version", "creator", "about"):
             self.assertRegex(self.package_text, rf"(?m)^;{key}=")
-        self.assertIn(";version=0.3.1", self.package_text)
-        self.assertNotIn(";mode=hold", self.package_text)
+        self.assertIn(";version=0.5.0", self.package_text)
         for action in ACTIONS:
-            self.assertIn(";hold=true", self.package_text.split(f"[{action}]", 1)[1].split("[", 1)[0])
+            section = self.package_text.split(f"[{action}]", 1)[1].split("[", 1)[0]
+            self.assertIn(";hold=true", section)
+        self.assertRegex(self.package_text, r"(?ms)^\[\*Диагностика сети\]\n;mode=forwarder\n")
+
+    def test_forwarder_is_configured_with_ultrahand_marker(self):
+        self.assertIn("[*Диагностика сети]", self.package_text)
+        self.assertIn(";mode=forwarder", self.package_text)
 
     def test_helpers_use_only_supported_command_families(self):
-        allowed = {"try:", "path_exists", "!path_exists", "module_is_active",
-                    "!module_is_active", "touch", "delete", "notify", "reboot", "exec"}
-        for label, sections in (("state.ini", self.state_sections),
-                                ("operations.ini", self.ops_sections)):
-            for section, commands in sections.items():
-                for raw in commands:
-                    op = shlex.split(raw)[0]
-                    self.assertIn(op, allowed, (label, section, raw))
+        allowed = {
+            "try:", "path_exists", "!path_exists", "move", "touch",
+            "module_is_active", "!module_is_active", "notify", "reboot", "exec",
+        }
+        for section, commands in self.ops_sections.items():
+            for raw in commands:
+                op = shlex.split(raw)[0]
+                self.assertIn(op, allowed, (section, raw))
 
-    def test_state_capture_guards_against_missing_sysmodule_binary(self):
-        self.assertIn(f"path_exists {EXEFS}", self.state_text)
-        self.assertIn(f"!path_exists {EXEFS}", self.state_text)
-        self.assertIn(f"notify 'RoomCircuit exefs.nsp is missing. Reinstall the RoomCircuit sysmodule.'",
-                      self.state_text)
-
-    def test_only_roomcircuit_boot_flag_is_changed_in_atmosphere(self):
-        allowed_system_target = FLAG
-        for section_name, commands in self.ops_sections.items():
+    def test_only_roomcircuit_directory_is_renamed(self):
+        moves = []
+        touches = []
+        for commands in self.ops_sections.values():
             for raw in commands:
                 parts = shlex.split(raw)
-                if parts[0] in {"touch", "delete"} and parts[1].startswith("/"):
-                    self.assertEqual(parts[1], allowed_system_target, (section_name, raw))
-        for raw in self.state_text.splitlines():
+                if parts[0] == "move":
+                    moves.append(parts[1:])
+                elif parts[0] == "touch":
+                    touches.append(parts[1])
+        self.assertEqual(
+            moves,
+            [[MODULE, DISABLED], [DISABLED, MODULE]],
+        )
+        self.assertTrue(all(path in {
+            MODULE + "/" + BOOT_FLAG,
+            DISABLED + "/" + BOOT_FLAG,
+        } for path in touches))
+
+    def test_network_and_prodinfo_files_are_never_written(self):
+        forbidden = (
+            "/atmosphere/hosts/",
+            "/atmosphere/config/system_settings.ini",
+            "/exosphere.ini",
+            "/atmosphere/exefs_patches/",
+            "/atmosphere/nro_patches/",
+            "/config/RoomCircuit/",
+        )
+        for raw in self.ops_text.splitlines():
             line = raw.strip()
-            if line.startswith(("touch ", "delete ")):
-                target = shlex.split(line)[1]
-                if target.startswith("/"):
-                    self.assertEqual(target, allowed_system_target, raw)
-        self.assertNotIn("4200000000000666", self.package_text + self.state_text + self.ops_text)
-        self.assertNotRegex(
-            self.package_text + self.state_text + self.ops_text,
-            r"(?m)^(?:delete|touch|move|copy|mirror_delete|mirror_copy)\s+/(?:atmosphere/hosts|atmosphere/config|exefs_patches|nro_patches|exosphere\.ini|config/RoomCircuit)",
-        )
+            if line.startswith(("move ", "touch ", "delete ", "copy ")):
+                self.assertFalse(any(token in line for token in forbidden), line)
+        self.assertNotIn("4200000000000666", self.package_text + self.ops_text)
 
-    def test_original_enabled_state_is_restored_after_disable(self):
-        model = UltrahandInterpreterModel(initial_flag=True)
+    def test_diagnostics_read_only_views_cover_prelude_settings(self):
+        self.assertIn("ini_file /atmosphere/config/system_settings.ini", self.diag_text)
+        self.assertIn("ini_file /exosphere.ini", self.diag_text)
+        self.assertIn("{ini_file(atmosphere, enable_dns_mitm)}", self.diag_text)
+        self.assertIn("{ini_file(atmosphere, add_defaults_to_dns_hosts)}", self.diag_text)
+        self.assertIn("{ini_file(exosphere, blank_prodinfo_emummc)}", self.diag_text)
+        forbidden = {"touch", "delete", "move", "copy", "set-ini-val", "set-ini-key"}
+        for raw in self.diag_text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith((";", "[", "'")):
+                continue
+            self.assertNotIn(shlex.split(line)[0], forbidden, raw)
+
+    def test_nextendo_renames_whole_directory_and_preserves_everything(self):
+        model = UltrahandInterpreterModel(folder="active", bootflag=True, active=True)
+        before_files = {p for p in model.files if p.startswith(MODULE + "/")}
+        before_dirs = {p for p in model.dirs if p.startswith(MODULE)}
         self.assertTrue(model.action("Nextendo"))
-        self.assertNotIn(FLAG, model.files)
-        self.assertIn(ORIGINAL_ON, model.files)
+        self.assertNotIn(MODULE, model.dirs)
+        self.assertIn(DISABLED, model.dirs)
+        for old in before_files:
+            self.assertIn(DISABLED + old[len(MODULE):], model.files)
+        for old in before_dirs:
+            self.assertIn(DISABLED + old[len(MODULE):], model.dirs)
         self.assertEqual(model.reboots, 1)
-
-        self.assertTrue(model.action("Откатить все настройки плагина"))
-        self.assertIn(FLAG, model.files)
-        self.assertEqual(model.reboots, 2)
-
-    def test_original_disabled_state_is_restored_after_enable(self):
-        model = UltrahandInterpreterModel(initial_flag=False)
-        self.assertTrue(model.action("RoomCircuit"))
-        self.assertIn(FLAG, model.files)
-        self.assertIn(ORIGINAL_OFF, model.files)
-        self.assertEqual(model.reboots, 1)
-
-        self.assertTrue(model.action("Откатить все настройки плагина"))
-        self.assertNotIn(FLAG, model.files)
-        self.assertEqual(model.reboots, 2)
-
-    def test_bulk_actions_match_individual_actions(self):
-        bulk_on = UltrahandInterpreterModel(initial_flag=False)
-        item_on = UltrahandInterpreterModel(initial_flag=False)
-        bulk_on.action("Включить все")
-        item_on.action("RoomCircuit")
-        self.assertEqual(FLAG in bulk_on.files, FLAG in item_on.files)
-        self.assertEqual(bulk_on.reboots, item_on.reboots)
-
-        bulk_off = UltrahandInterpreterModel(initial_flag=True)
-        item_off = UltrahandInterpreterModel(initial_flag=True)
-        bulk_off.action("Выключить все")
-        item_off.action("Nextendo")
-        self.assertEqual(FLAG in bulk_off.files, FLAG in item_off.files)
-        self.assertEqual(bulk_off.reboots, item_off.reboots)
-
-    def test_enable_from_saved_disabled_baseline_really_enables(self):
-        model = UltrahandInterpreterModel(initial_flag=False)
-        model.action("Выключить все")  # Captures OFF; no-op.
-        model.reboots = 0
-        model.action("RoomCircuit")
-        self.assertIn(FLAG, model.files)
-        self.assertEqual(model.reboots, 1)
-
-    def test_repeated_same_mode_is_idempotent(self):
-        model = UltrahandInterpreterModel(initial_flag=True)
-        model.action("Nextendo")
-        self.assertEqual(model.reboots, 1)
-        model.action("Nextendo")
-        self.assertEqual(model.reboots, 1)
-        self.assertNotIn(FLAG, model.files)
-
-    def test_flag_on_but_inactive_module_reboots_to_apply_enabled_mode(self):
-        model = UltrahandInterpreterModel(initial_flag=True, active=False)
-        model.action("RoomCircuit")
-        self.assertIn(FLAG, model.files)
-        self.assertTrue(model.active)
-        self.assertEqual(model.reboots, 1)
-
-    def test_flag_off_but_active_module_reboots_to_unload_disabled_mode(self):
-        model = UltrahandInterpreterModel(initial_flag=False, active=True)
-        model.action("Nextendo")
-        self.assertNotIn(FLAG, model.files)
         self.assertFalse(model.active)
+
+    def test_nextendo_is_idempotent_when_already_disabled(self):
+        model = UltrahandInterpreterModel(folder="disabled", bootflag=True, active=False)
+        model.action("Nextendo")
+        self.assertIn(DISABLED, model.dirs)
+        self.assertNotIn(MODULE, model.dirs)
+        self.assertEqual(model.reboots, 0)
+
+    def test_nextendo_reboots_to_unload_an_already_running_module(self):
+        model = UltrahandInterpreterModel(folder="disabled", bootflag=True, active=True)
+        model.action("Nextendo")
         self.assertEqual(model.reboots, 1)
+        self.assertFalse(model.active)
 
-    def test_failed_touch_does_not_reboot_or_claim_success(self):
+    def test_nextendo_refuses_when_both_folder_names_exist(self):
+        model = UltrahandInterpreterModel(folder="active")
+        model.dirs.add(DISABLED)
+        model.files.add(DISABLED + "/exefs.nsp")
+        model.dirs.add(DISABLED + "/flags")
+        model.action("Nextendo")
+        self.assertIn(MODULE, model.dirs)
+        self.assertIn(DISABLED, model.dirs)
+        self.assertEqual(model.reboots, 0)
+        self.assertTrue(any("Conflict" in n for n in model.notifications))
+
+    def test_nextendo_refuses_when_module_missing(self):
+        model = UltrahandInterpreterModel(module=False, folder=None, active=False)
+        model.action("Nextendo")
+        self.assertEqual(model.reboots, 0)
+        self.assertTrue(any("not found" in n.lower() for n in model.notifications))
+
+    def test_nextendo_refuses_incomplete_active_directory(self):
+        model = UltrahandInterpreterModel(folder="active", exefs=False, active=False)
+        model.action("Nextendo")
+        self.assertIn(MODULE, model.dirs)
+        self.assertNotIn(DISABLED, model.dirs)
+        self.assertEqual(model.reboots, 0)
+
+    def test_roomcircuit_restores_disabled_directory_and_boot_flag(self):
+        model = UltrahandInterpreterModel(folder="disabled", bootflag=False, active=False)
+        model.action("RoomCircuit")
+        self.assertNotIn(DISABLED, model.dirs)
+        self.assertIn(MODULE, model.dirs)
+        self.assertIn(MODULE + "/" + BOOT_FLAG, model.files)
+        self.assertEqual(model.reboots, 1)
+        self.assertTrue(model.active)
+
+    def test_roomcircuit_repairs_boot_flag_removed_by_old_package(self):
+        model = UltrahandInterpreterModel(folder="active", bootflag=False, active=False)
+        model.action("RoomCircuit")
+        self.assertIn(MODULE + "/" + BOOT_FLAG, model.files)
+        self.assertEqual(model.reboots, 1)
+        self.assertTrue(model.active)
+
+    def test_roomcircuit_is_idempotent_when_module_is_active(self):
+        model = UltrahandInterpreterModel(folder="active", bootflag=True, active=True)
+        model.action("RoomCircuit")
+        self.assertIn(MODULE, model.dirs)
+        self.assertEqual(model.reboots, 0)
+
+    def test_roomcircuit_reboots_when_bootflag_exists_but_module_is_not_active(self):
+        model = UltrahandInterpreterModel(folder="active", bootflag=True, active=False)
+        model.action("RoomCircuit")
+        self.assertEqual(model.reboots, 1)
+        self.assertTrue(model.active)
+
+    def test_roomcircuit_refuses_folder_name_conflict(self):
+        model = UltrahandInterpreterModel(folder="active", active=True)
+        model.dirs.add(DISABLED)
+        model.files.add(DISABLED + "/exefs.nsp")
+        model.dirs.add(DISABLED + "/flags")
+        model.action("RoomCircuit")
+        self.assertIn(MODULE, model.dirs)
+        self.assertIn(DISABLED, model.dirs)
+        self.assertEqual(model.reboots, 0)
+
+    def test_roomcircuit_refuses_missing_module_or_missing_flags(self):
+        missing = UltrahandInterpreterModel(module=False, folder=None, active=False)
+        missing.action("RoomCircuit")
+        self.assertEqual(missing.reboots, 0)
+
+        bad_flags = UltrahandInterpreterModel(folder="disabled", flags=False, active=False)
+        bad_flags.action("RoomCircuit")
+        self.assertIn(DISABLED, bad_flags.dirs)
+        self.assertNotIn(MODULE, bad_flags.dirs)
+        self.assertEqual(bad_flags.reboots, 0)
+
+    def test_failed_touch_does_not_restore_disabled_directory(self):
+        flag_path = DISABLED + "/" + BOOT_FLAG
         model = UltrahandInterpreterModel(
-            initial_flag=False, fail_touches={FLAG}
+            folder="disabled", bootflag=False, active=False, fail_touches={flag_path}
         )
         model.action("RoomCircuit")
-        self.assertNotIn(FLAG, model.files)
+        self.assertIn(DISABLED, model.dirs)
+        self.assertNotIn(MODULE, model.dirs)
         self.assertEqual(model.reboots, 0)
-        self.assertFalse(any("Rebooting" in n for n in model.notifications))
+        self.assertTrue(any("Could not create" in n for n in model.notifications))
 
-    def test_failed_delete_does_not_reboot_or_claim_success(self):
+    def test_failed_directory_move_does_not_claim_success_or_reboot(self):
         model = UltrahandInterpreterModel(
-            initial_flag=True, fail_deletes={FLAG}
+            folder="active", bootflag=True, active=False, fail_moves={MODULE}
         )
         model.action("Nextendo")
-        self.assertIn(FLAG, model.files)
+        self.assertIn(MODULE, model.dirs)
+        self.assertNotIn(DISABLED, model.dirs)
         self.assertEqual(model.reboots, 0)
-        self.assertFalse(any("Rebooting" in n for n in model.notifications))
+        self.assertTrue(any("Could not rename" in n for n in model.notifications))
 
-    def test_missing_module_or_flags_folder_is_non_destructive(self):
-        model = UltrahandInterpreterModel(module=False, flags_dir=False)
-        model.action("RoomCircuit")
-        self.assertNotIn(FLAG, model.files)
-        self.assertNotIn(BASELINE, model.files)
-        self.assertEqual(model.reboots, 0)
+    def test_bulk_actions_match_individual_modes(self):
+        bulk_on = UltrahandInterpreterModel(folder="disabled", bootflag=True, active=False)
+        single_on = UltrahandInterpreterModel(folder="disabled", bootflag=True, active=False)
+        bulk_on.action("Включить все")
+        single_on.action("RoomCircuit")
+        self.assertEqual(MODULE in bulk_on.dirs, MODULE in single_on.dirs)
+        self.assertEqual(bulk_on.reboots, single_on.reboots)
 
-        broken = UltrahandInterpreterModel(module=False, flags_dir=True)
-        broken.action("RoomCircuit")
-        self.assertNotIn(FLAG, broken.files)
-        self.assertNotIn(BASELINE, broken.files)
-        self.assertEqual(broken.reboots, 0)
-
-    def test_missing_exefs_binary_is_non_destructive(self):
-        model = UltrahandInterpreterModel(module=True, flags_dir=True)
-        model.files.discard(EXEFS)
-        model.action("RoomCircuit")
-        self.assertNotIn(FLAG, model.files)
-        self.assertNotIn(BASELINE, model.files)
-        self.assertEqual(model.reboots, 0)
-
-    def test_rollback_without_snapshot_does_not_create_one(self):
-        model = UltrahandInterpreterModel(initial_flag=True)
-        model.action("Откатить все настройки плагина")
-        self.assertNotIn(BASELINE, model.files)
-        self.assertIn(FLAG, model.files)
-        self.assertEqual(model.reboots, 0)
-
-    def test_corrupt_snapshot_blocks_mode_changes(self):
-        model = UltrahandInterpreterModel(initial_flag=False)
-        model.files.add(BASELINE)
-        model.files.add(ORIGINAL_ON)
-        model.files.add(ORIGINAL_OFF)
-        model.action("RoomCircuit")
-        self.assertNotIn(FLAG, model.files)
-        self.assertIn(INVALID, model.files)
-        self.assertEqual(model.reboots, 0)
-
-    def test_legacy_v02_enabled_snapshot_is_migrated(self):
-        model = UltrahandInterpreterModel(initial_flag=False)
-        model.files.add(STATE + "/baseline_captured.flag")
-        model.files.add(STATE + "/boot2.flag.original")
-        model.action("Nextendo")
-        self.assertIn(ORIGINAL_ON, model.files)
-        self.assertIn(BASELINE, model.files)
-        self.assertNotIn(FLAG, model.files)
-        model.action("Откатить все настройки плагина")
-        self.assertIn(FLAG, model.files)
-
-    def test_legacy_v02_disabled_snapshot_is_migrated(self):
-        model = UltrahandInterpreterModel(initial_flag=True)
-        model.files.add(STATE + "/baseline_captured.flag")
-        model.files.add(STATE + "/boot2.flag.was_absent")
-        model.action("RoomCircuit")
-        self.assertIn(ORIGINAL_OFF, model.files)
-        self.assertIn(BASELINE, model.files)
-        self.assertIn(FLAG, model.files)
-        model.action("Откатить все настройки плагина")
-        self.assertNotIn(FLAG, model.files)
+        bulk_off = UltrahandInterpreterModel(folder="active", bootflag=True, active=True)
+        single_off = UltrahandInterpreterModel(folder="active", bootflag=True, active=True)
+        bulk_off.action("Выключить все")
+        single_off.action("Nextendo")
+        self.assertEqual(DISABLED in bulk_off.dirs, DISABLED in single_off.dirs)
+        self.assertEqual(bulk_off.reboots, single_off.reboots)
 
 
 if __name__ == "__main__":
