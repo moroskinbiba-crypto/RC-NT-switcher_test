@@ -1,105 +1,100 @@
 # RC / Nextendo Switcher
 
-Пакет для **Ultrahand Overlay**. В меню Packages добавляет пять действий:
+Ultrahand package with five actions for controlling the **RoomCircuit LDN autostart flag** and restoring its saved original state.
 
-| Действие | Что делает |
+## Menu
+
+| Action | Effect |
 | --- | --- |
-| **Nextendo** | Отключает автозапуск RoomCircuit `ldn_mitm` на следующей загрузке Atmosphère |
-| **RoomCircuit** | Включает автозапуск RoomCircuit `ldn_mitm` |
-| **Включить все** | Включает все параметры, которыми управляет этот пакет |
-| **Выключить все** | Выключает все параметры, которыми управляет этот пакет |
-| **Откатить все настройки плагина** | Возвращает исходное состояние, сохранённое при первом действии |
+| **Nextendo** | Disable RoomCircuit `ldn_mitm` autostart |
+| **RoomCircuit** | Enable RoomCircuit `ldn_mitm` autostart |
+| **Включить все** | Enable every setting currently managed by this package |
+| **Выключить все** | Disable every setting currently managed by this package |
+| **Откатить все настройки плагина** | Restore the state captured before the first change |
 
-## Что именно управляется
+All actions require holding **A**. A reboot is requested only after a verified state change. Selecting a mode that is already active does not reboot.
 
-На текущий момент этот пакет управляет **одним системным параметром**: наличием пустого файла:
+## Important: what “Nextendo” means in this package
+
+This package does **not** invoke Nextendo Prelude and does **not** apply the full Nextendo network profile.
+
+At present, it controls exactly one Atmosphère setting: whether RoomCircuit's `ldn_mitm` is launched at boot. Therefore:
+- **RoomCircuit** creates/enables the RoomCircuit boot flag.
+- **Nextendo** removes/disables that same RoomCircuit boot flag.
+- The two “all” actions currently do the same thing as their corresponding single-mode actions because this package manages only one setting.
+
+Nextendo Prelude is a separate application. Its official documentation says it switches between Nextendo Network and Nintendo's official servers by applying multiple Atmosphère settings and files (hosts, DNS MITM, PRODINFO handling, certificate trust, game patches, and more), then rebooting. This package deliberately leaves those files untouched. To actually enter Nextendo mode, run Prelude and select **NEXTENDO** there. Do not treat this package's **Nextendo** entry as a replacement for Prelude.
+
+## What is changed
+
+Only this file is managed:
 
 ```text
 /atmosphere/contents/4200000000000010/flags/boot2.flag
 ```
 
-Этот флаг включает автозапуск RoomCircuit `ldn_mitm` при загрузке Atmosphère.
+Atmosphère documents `boot2.flag` as the per-program flag indicating that a program should be launched during the `boot2` process. RoomCircuit's build Makefile installs its sysmodule at Title ID `4200000000000010`, creates the `flags` directory and touches this flag.
 
-Поэтому сейчас:
-- **RoomCircuit** и **Включить все** приводят к одному результату — флаг существует.
-- **Nextendo** и **Выключить все** приводят к одному результату — флаг отсутствует.
+The package verifies that the RoomCircuit sysmodule binary exists at:
 
-Названия «все» оставлены для удобства и будущего расширения пакета. Они относятся только к настройкам, которыми действительно управляет этот пакет. Они **не означают включение/выключение всех файлов Nextendo Prelude или всех sysmodule на консоли**.
+```text
+/atmosphere/contents/4200000000000010/exefs.nsp
+```
 
-## Как работает откат
+It does not replace, delete or move `exefs.nsp`. The binary remains the user's installed version.
 
-При первом выполнении любого из четырёх действий режима пакет проверяет исходное состояние RoomCircuit:
-- если `boot2.flag` существовал, создаёт его резервную копию;
-- если файла не было, сохраняет специальный маркер отсутствия.
+**Scope note:** the Atmosphère directory is on the SD card, not stored separately per emuMMC/sysMMC profile. The flag change therefore applies to boots that use this SD-card Atmosphère tree, including both emuMMC and sysMMC configurations that share the same SD root.
 
-Снимок сохраняется в:
+## Rollback behavior
+
+Before the first mode action, the package records whether `boot2.flag` existed:
+- original state ON → `state/v3_original_enabled.flag`;
+- original state OFF → `state/v3_original_disabled.flag`;
+- `state/v3_baseline.flag` confirms the snapshot is complete.
+
+The snapshot is saved under:
 
 ```text
 /switch/.packages/RC-NT-Switcher/state/
 ```
 
-Кнопка **Откатить все настройки плагина** возвращает именно это зафиксированное состояние. Снимок сохраняется и после отката, поэтому кнопку можно использовать повторно — она будет возвращать то же исходное состояние.
+Rollback restores the saved ON/OFF state and leaves the snapshot in place, so it can be used repeatedly. To begin a new rollback history, remove the package's `state/` directory while the overlay is closed; the next mode action captures a new baseline.
 
-Чтобы начать новую историю настроек и сохранить новое исходное состояние, удали папку `state` внутри папки пакета. Следующее действие создаст новый снимок.
+The package can migrate the known snapshot markers from v0.2.0 on the next mode action. If the old snapshot is ambiguous or incomplete, mode changes are blocked rather than guessing.
 
-**Важно при обновлении с версии 0.1.0:** старая версия не сохраняла исходное состояние. Поэтому версия 0.2.0 сможет запомнить только фактическое состояние флага на момент первого действия после обновления. Восстановить состояние до предыдущих ручных переключений задним числом невозможно.
+## Install / update
 
-## Установка
+1. Install RoomCircuit normally, including its Atmosphère sysmodule.
+2. Download the ZIP from **Code → Download ZIP**.
+3. Merge `switch/.packages/RC-NT-Switcher/` into the same path on the SD card. When updating, overwrite the three INI files but **keep the existing `state/` directory** so the rollback baseline survives.
+4. Open **Ultrahand → Packages → RC / Nextendo Switcher**.
 
-1. Убедись, что RoomCircuit установлен обычным способом, включая его Atmosphère sysmodule.
-2. Скачай ZIP этого репозитория через **Code → Download ZIP**.
-3. Скопируй папку `switch/.packages/RC-NT-Switcher/` из архива в одноимённый путь на SD-карте.
-4. Открой **Ultrahand → Packages → RC / Nextendo Switcher**.
+Requires **Ultrahand Overlay v2.6.0 or newer**. The package uses the current `;hold=true` directive and the current interpreter's `exec` behavior.
 
-Ожидаемая структура:
+## Safety behavior
 
-```text
-SD:/
-└── switch/
-    └── .packages/
-        └── RC-NT-Switcher/
-            └── package.ini
-```
+- Checks the RoomCircuit flags directory and `exefs.nsp` before making changes.
+- Captures the baseline before changing the boot flag.
+- Checks the actual result after `touch` and `delete`; Ultrahand's `touch` command is best-effort, so a failed file creation must not trigger a reboot.
+- Does not reboot when the desired state is already present.
+- Blocks mode changes if the saved rollback markers are inconsistent.
+- Never changes the RoomCircuit binary, its config, selected node, room data, or app data.
+- Never changes Nextendo Prelude files or settings.
 
-Папка `state/` создаётся автоматически после первого действия.
+## Compatibility and limitations
 
-## Безопасность
+The package does not check the installed RoomCircuit build against the current Atmosphère version. The presence of `exefs.nsp` only proves that a binary file exists, not that it is compatible or unmodified. Keep RoomCircuit and Atmosphère versions compatible.
 
-- Все пять действий требуют удержания A для подтверждения.
-- Если режим уже установлен, пакет сообщает об этом и не перезагружает консоль.
-- Перезагрузка выполняется только после реального изменения флага или успешного восстановления исходного состояния.
-- Если каталог RoomCircuit не найден, пакет ничего не создаёт в Atmosphère и сообщает об отсутствии модуля.
-- Снимок исходного состояния создаётся до первого изменения.
-- Пакет не удаляет и не переименовывает каталог `4200000000000010`, не заменяет `exefs.nsp` и не меняет конфиг RoomCircuit, список серверов, узлы, комнаты или данные приложения.
+The **Nextendo** menu entry only disables RoomCircuit autostart; use the official Prelude application to switch the actual network profile.
 
-## Что пакет намеренно не изменяет
+A reboot is required because Atmosphère reads the boot flag during startup. Changing the flag does not unload or launch an already-running sysmodule in place.
 
-Этот пакет не заменяет Nextendo Prelude и не переписывает его сетевую конфигурацию. Компоненты используют разные механизмы:
-- RoomCircuit устанавливает свой `ldn_mitm` в `/atmosphere/contents/4200000000000010/`.
-- Nextendo Prelude управляет перенаправлением адресов, DNS MITM, доверенными сертификатами и игровыми патчами. Его дополнительный `network_mitm` для Account Link использует другой Title ID — `4200000000000666`.
+## Developer verification
 
-Поэтому переключатель не трогает:
-- `/atmosphere/contents/4200000000000666/`;
-- `/atmosphere/hosts/`;
-- `/atmosphere/config/system_settings.ini`;
-- `/atmosphere/exefs_patches/` и `/atmosphere/contents/*/exefs_patches/`;
-- `/atmosphere/nro_patches/`, `exosphere.ini` или PRODINFO;
-- `/config/RoomCircuit/` и данные RoomCircuit.
-
-Если нужен полноценный переключатель сетевых профилей Nextendo Prelude / RoomCircuit, его следует реализовать отдельно после проверки реальных файлов Prelude и правил их восстановления. Не следует считать удаление `boot2.flag` полным отключением Nextendo или изменением его настроек.
-
-## Совместимость
-
-Рекомендуется **Ultrahand Overlay v2.4.1 или новее**. Команды пакета используют `try:`, `path_exists`, `!path_exists`, `copy`, `delete`, `mkdir`, `touch`, `notify` и `reboot`.
-
-Пакет не устанавливает и не проверяет версию `ldn_mitm` на соответствие версии Atmosphère. Используй сборку RoomCircuit, совместимую с установленной Atmosphère. Перед экспериментами рекомендуется иметь резервную копию SD-карты.
-
-## Проверки разработчика
-
-Локальные проверки:
+Run:
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-Тесты проверяют структуру меню, защиту снимка, обе ветки отката и то, что системные изменения ограничены одним флагом RoomCircuit. Это статические тесты; реальную работу на Switch нужно подтвердить на устройстве.
+Tests include a small host-side model of the command behavior verified against Ultrahand v2.6.0 source. They are not a substitute for testing the package on a physical Switch. See [the full audit](docs/AUDIT-2026-11-28.md).
