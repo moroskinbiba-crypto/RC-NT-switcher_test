@@ -75,7 +75,7 @@ Requires **Ultrahand Overlay v2.6.0 or newer**. The package uses the current `;h
 
 - Checks the RoomCircuit flags directory and `exefs.nsp` before making changes.
 - Captures the baseline before changing the boot flag.
-- Checks the actual result after `touch` and `delete`; Ultrahand's `touch` command is best-effort, so a failed file creation must not trigger a reboot.
+- Checks the actual result after `touch` and `delete`; Ultrahand's `touch` command is best-effort, so a failed file creation must not trigger a reboot.\n- Checks the live sysmodule with `module_is_active`; if the boot flag and process state disagree, it reboots to apply the selected state.
 - Does not reboot when the desired state is already present.
 - Blocks mode changes if the saved rollback markers are inconsistent.
 - Never changes the RoomCircuit binary, its config, selected node, room data, or app data.
