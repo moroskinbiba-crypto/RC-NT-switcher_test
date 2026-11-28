@@ -77,7 +77,7 @@ class PackageContractTests(unittest.TestCase):
         )
 
     def test_roomcircuit_flag_is_only_marker_used(self):
-        self.assertEqual(self.text.count("4200000000000010"), 4)
+        self.assertEqual(self.text.count("4200000000000010"), 5)
         self.assertNotIn("4200000000000666", self.text)
 
 
