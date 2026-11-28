@@ -52,7 +52,7 @@ Before the first mode action, the package records whether `boot2.flag` existed:
 - original state OFF → `state/v3_original_disabled.flag`;
 - `state/v3_baseline.flag` confirms the snapshot is complete.
 
-The snapshot is saved under:
+The snapshot preserves the marker's **presence or absence**, not arbitrary custom bytes inside it. Atmosphère treats this as a presence flag, and RoomCircuit's installer creates it as an empty file. Do not repurpose this path for custom data.\n\nThe snapshot is saved under:
 
 ```text
 /switch/.packages/RC-NT-Switcher/state/
