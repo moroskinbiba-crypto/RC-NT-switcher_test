@@ -345,6 +345,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn(DISABLED, model.dirs)
         self.assertNotIn(MODULE, model.dirs)
         self.assertEqual(model.reboots, 0)
+        self.assertTrue(any("Could not create" in n for n in model.notifications))
 
     def test_failed_directory_move_does_not_claim_success_or_reboot(self):
         model = UltrahandInterpreterModel(
@@ -354,6 +355,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn(MODULE, model.dirs)
         self.assertNotIn(DISABLED, model.dirs)
         self.assertEqual(model.reboots, 0)
+        self.assertTrue(any("Could not rename" in n for n in model.notifications))
 
     def test_bulk_actions_match_individual_modes(self):
         bulk_on = UltrahandInterpreterModel(folder="disabled", bootflag=True, active=False)
